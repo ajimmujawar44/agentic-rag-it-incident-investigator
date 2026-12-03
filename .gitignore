@@ -1,0 +1,16 @@
+**/.env
+**/.env.*
+!**/.env.example
+**/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/
+**/.venv/
+**/.venv*/
+**/venv/
+frontend/node_modules/
+frontend/dist/
+backend/data/historical_incidents/raw/
+backend/data/processed/
+backend/data/vector_db/
+docs/testing/artifacts/
+backend/investigation_debug.log
