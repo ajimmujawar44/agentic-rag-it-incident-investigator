@@ -1,8 +1,11 @@
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import userEvent from "@testing-library/user-event";
 import { ThemeProvider } from "../../context/ThemeContext.jsx";
 import AppLayout from "./AppLayout.jsx";
+
+afterEach(() => cleanup());
 
 describe("AppLayout developer credit", () => {
   it("shows one subtle GitHub profile credit across shared pages", () => {
@@ -52,5 +55,37 @@ describe("AppLayout developer credit", () => {
     expect(
       screen.getByRole("link", { name: "Ajim S. Mujawar on GitHub" }),
     ).toHaveAttribute("rel", "noopener noreferrer");
+  });
+
+  it("exposes the logout action from the shared top bar", async () => {
+    const user = userEvent.setup();
+    const onLogout = vi.fn();
+
+    render(
+      <MemoryRouter
+        initialEntries={["/"]}
+        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+      >
+        <ThemeProvider>
+          <Routes>
+            <Route
+              element={
+                <AppLayout
+                  health={{ status: "connected" }}
+                  onLogout={onLogout}
+                  onRefreshHealth={vi.fn()}
+                  notify={vi.fn()}
+                />
+              }
+            >
+              <Route index element={<main>Dashboard content</main>} />
+            </Route>
+          </Routes>
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Log out" }));
+    expect(onLogout).toHaveBeenCalledOnce();
   });
 });

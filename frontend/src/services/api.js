@@ -1,16 +1,36 @@
 import axios from "axios";
 
-const baseURL = localStorage.getItem("sentinel-api-base-url")
-  || import.meta.env.VITE_API_BASE_URL
+const baseURL = import.meta.env.VITE_API_BASE_URL
   || "http://127.0.0.1:8000";
 const healthPath = import.meta.env.VITE_API_HEALTH_PATH || "/api/v1/health";
 const readinessPath = import.meta.env.VITE_API_READY_PATH || "/api/v1/ready";
+const publicPaths = new Set([healthPath, readinessPath, "/api/v1/auth/token"]);
+export const AUTH_SESSION_EXPIRED_EVENT = "sentinel-auth-session-expired";
+
+let accessToken = null;
 
 export const apiClient = axios.create({
   baseURL,
   timeout: 300000,
   headers: { "Content-Type": "application/json" },
 });
+
+export function setAccessToken(token) {
+  accessToken = token;
+}
+
+export function clearAccessToken() {
+  accessToken = null;
+}
+
+function isPublicRequest(config) {
+  try {
+    const requestUrl = new URL(config.url, config.baseURL || baseURL);
+    return publicPaths.has(requestUrl.pathname);
+  } catch {
+    return false;
+  }
+}
 
 function createRequestId() {
   return globalThis.crypto?.randomUUID?.()
@@ -20,9 +40,29 @@ function createRequestId() {
 apiClient.interceptors.request.use((config) => {
   const requestId = createRequestId();
   config.headers["X-Request-ID"] = requestId;
+  if (accessToken && !isPublicRequest(config)) {
+    if (config.headers?.set) {
+      config.headers.set("Authorization", `Bearer ${accessToken}`);
+    } else {
+      config.headers.Authorization = `Bearer ${accessToken}`;
+    }
+  }
   config.metadata = { ...config.metadata, requestId };
   return config;
 });
+
+apiClient.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (error?.response?.status === 401) {
+      clearAccessToken();
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event(AUTH_SESSION_EXPIRED_EVENT));
+      }
+    }
+    return Promise.reject(error);
+  },
+);
 
 function responseRequestId(response) {
   return response?.headers?.get?.("x-request-id")
@@ -57,6 +97,7 @@ export function getErrorMessage(error) {
   const detail = errorDetail(error?.response?.data);
 
   if (status === 422) return detail || "The incident request did not match the backend schema.";
+  if (status === 429) return detail || "Too many requests. Please wait before trying again.";
   if (status === 500) return detail || "The backend encountered an internal error.";
   if (status === 504) return detail || "The backend investigation timed out.";
   if (status) return detail || `The backend returned HTTP ${status}.`;
@@ -74,6 +115,26 @@ export function toApiError(error) {
     requestId: responseRequestId(error?.response),
     cause: error,
   });
+}
+
+export async function requestAccessToken(accessCode) {
+  try {
+    const response = await apiClient.post("/api/v1/auth/token", {
+      access_code: accessCode,
+    });
+    const token = response.data?.access_token;
+    if (
+      typeof token !== "string"
+      || !token
+      || typeof response.data?.token_type !== "string"
+      || response.data.token_type.toLowerCase() !== "bearer"
+    ) {
+      throw new ApiError("The backend returned an invalid authentication response.");
+    }
+    return response.data;
+  } catch (error) {
+    throw toApiError(error);
+  }
 }
 
 export async function checkBackendHealth() {

@@ -4,35 +4,21 @@ import { useOutletContext } from "react-router-dom";
 import PageHeader from "../components/common/PageHeader.jsx";
 import StatusBadge from "../components/common/StatusBadge.jsx";
 import { useTheme } from "../context/ThemeContext.jsx";
-import { apiClient } from "../services/api.js";
 
 const defaultApiUrl = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
 
 export default function Settings() {
   const { theme, toggleTheme } = useTheme();
   const { health, notify } = useOutletContext();
-  const [apiUrl, setApiUrl] = useState(localStorage.getItem("sentinel-api-base-url") || defaultApiUrl);
   const [refreshInterval, setRefreshInterval] = useState(localStorage.getItem("sentinel-refresh-seconds") || "30");
   const [showCharts, setShowCharts] = useState(localStorage.getItem("sentinel-show-charts") !== "false");
   const [saved, setSaved] = useState(false);
 
   function save() {
-    let parsed;
-    try {
-      parsed = new URL(apiUrl);
-      if (!["http:", "https:"].includes(parsed.protocol)) throw new Error("Use an http or https URL.");
-    } catch (error) {
-      notify({ type: "error", message: `Invalid backend URL: ${error.message}` });
-      return;
-    }
-    const normalized = parsed.origin;
-    localStorage.setItem("sentinel-api-base-url", normalized);
     localStorage.setItem("sentinel-refresh-seconds", refreshInterval);
     localStorage.setItem("sentinel-show-charts", String(showCharts));
-    apiClient.defaults.baseURL = normalized;
     window.dispatchEvent(new Event("sentinel-settings-change"));
     health.refresh();
-    setApiUrl(normalized);
     setSaved(true);
     window.setTimeout(() => setSaved(false), 1800);
     notify({ type: "success", message: "Workspace preferences saved." });
@@ -43,8 +29,8 @@ export default function Settings() {
       <PageHeader eyebrow="WORKSPACE CONFIGURATION" title="Settings" description="Configure local preferences and the backend address. No credentials are stored here." />
       <div className="settings-layout">
         <section className="panel settings-section">
-          <div className="settings-title"><div><h2>Backend connection</h2><p>API URL used by this browser session.</p></div><StatusBadge status={health.status} label={health.status} /></div>
-          <label className="field"><span>Backend API URL</span><input value={apiUrl} onChange={(event) => setApiUrl(event.target.value)} placeholder="http://127.0.0.1:8000" /><small className="field-help">Health check endpoint: <code>{import.meta.env.VITE_API_HEALTH_PATH || "/health"}</code>. A successful response is required to show Connected.</small></label>
+          <div className="settings-title"><div><h2>Backend connection</h2><p>API address configured for this frontend build.</p></div><StatusBadge status={health.status} label={health.status} /></div>
+          <div className="field"><span>Backend API URL</span><code>{defaultApiUrl}</code><small className="field-help">Configured with <code>VITE_API_BASE_URL</code>. Health check endpoint: <code>{import.meta.env.VITE_API_HEALTH_PATH || "/api/v1/health"}</code>.</small></div>
         </section>
         <section className="panel settings-section">
           <div className="settings-title"><div><h2>Appearance</h2><p>Choose a workspace color theme.</p></div></div>

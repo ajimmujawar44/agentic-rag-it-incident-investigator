@@ -5,7 +5,7 @@ import Sidebar from "./Sidebar.jsx";
 import Topbar from "./Topbar.jsx";
 import { developerProfile } from "../../utils/constants.js";
 
-export default function AppLayout({ health, onRefreshHealth, notify }) {
+export default function AppLayout({ health, onRefreshHealth, onLogout, notify }) {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   return (
@@ -19,6 +19,7 @@ export default function AppLayout({ health, onRefreshHealth, notify }) {
       <div className={`app-main ${collapsed ? "app-main-wide" : ""}`}>
         <Topbar
           health={health}
+          onLogout={onLogout}
           onRefreshHealth={onRefreshHealth}
           onOpenMobileNav={() => setMobileOpen(true)}
         />

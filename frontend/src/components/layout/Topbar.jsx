@@ -1,11 +1,11 @@
-import { Bell, ChevronRight, Menu, Moon, Search, Sun } from "lucide-react";
+import { Bell, ChevronRight, LogOut, Menu, Moon, Search, Sun } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useEffect, useRef, useState } from "react";
 import { useTheme } from "../../context/ThemeContext.jsx";
 import StatusBadge from "../common/StatusBadge.jsx";
 import { developerProfile, navigation } from "../../utils/constants.js";
 
-export default function Topbar({ health, onRefreshHealth, onOpenMobileNav }) {
+export default function Topbar({ health, onLogout, onRefreshHealth, onOpenMobileNav }) {
   const location = useLocation();
   const navigate = useNavigate();
   const { theme, toggleTheme } = useTheme();
@@ -59,6 +59,9 @@ export default function Topbar({ health, onRefreshHealth, onOpenMobileNav }) {
         </div>
         <button className="icon-button theme-toggle" aria-label="Toggle color theme" onClick={toggleTheme}>
           {theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}
+        </button>
+        <button className="logout-button" onClick={onLogout} aria-label="Log out" title="Log out">
+          <LogOut size={15} /><span>Log out</span>
         </button>
         <div className="topbar-avatar">{developerProfile.initials}</div>
       </div>
