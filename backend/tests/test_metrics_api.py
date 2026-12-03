@@ -4,7 +4,11 @@ from app.api.routes import metrics_routes
 from app.main import create_app
 
 
-def test_metrics_endpoint_returns_chronological_operational_samples(monkeypatch):
+def test_metrics_endpoint_returns_chronological_operational_samples(
+    monkeypatch,
+    auth_settings,
+    auth_headers,
+):
     source_records = [
         {
             "timestamp": "2026-11-02 12:04:00",
@@ -44,7 +48,10 @@ def test_metrics_endpoint_returns_chronological_operational_samples(monkeypatch)
         "get_metrics_by_service",
         get_metrics_by_service,
     )
-    with TestClient(create_app()) as client:
+    with TestClient(
+        create_app(settings=auth_settings, database=None),
+        headers=auth_headers,
+    ) as client:
         response = client.get(
             "/api/v1/metrics",
             params={"service_name": "payment-api", "limit": 2},
@@ -66,8 +73,14 @@ def test_metrics_endpoint_returns_chronological_operational_samples(monkeypatch)
     assert "must-not-be-returned" not in response.text
 
 
-def test_metrics_endpoint_returns_source_payment_api_samples():
-    with TestClient(create_app()) as client:
+def test_metrics_endpoint_returns_source_payment_api_samples(
+    auth_settings,
+    auth_headers,
+):
+    with TestClient(
+        create_app(settings=auth_settings, database=None),
+        headers=auth_headers,
+    ) as client:
         response = client.get(
             "/api/v1/metrics",
             params={"service_name": "payment-api", "limit": 2},
@@ -82,8 +95,14 @@ def test_metrics_endpoint_returns_source_payment_api_samples():
     assert not ({"scenario_label", "is_anomaly"} & set(records[0]))
 
 
-def test_metrics_metadata_discloses_static_dataset_provenance_and_coverage():
-    with TestClient(create_app()) as client:
+def test_metrics_metadata_discloses_static_dataset_provenance_and_coverage(
+    auth_settings,
+    auth_headers,
+):
+    with TestClient(
+        create_app(settings=auth_settings, database=None),
+        headers=auth_headers,
+    ) as client:
         response = client.get("/api/v1/metrics/metadata")
 
     assert response.status_code == 200
@@ -104,8 +123,14 @@ def test_metrics_metadata_discloses_static_dataset_provenance_and_coverage():
     assert metadata["has_evaluation_labels"] is True
 
 
-def test_metrics_endpoint_validates_limit_and_service_name():
-    with TestClient(create_app()) as client:
+def test_metrics_endpoint_validates_limit_and_service_name(
+    auth_settings,
+    auth_headers,
+):
+    with TestClient(
+        create_app(settings=auth_settings, database=None),
+        headers=auth_headers,
+    ) as client:
         invalid_limit = client.get(
             "/api/v1/metrics",
             params={"service_name": "payment-api", "limit": 0},

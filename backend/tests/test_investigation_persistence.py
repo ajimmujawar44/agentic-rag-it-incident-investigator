@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime, timezone
 from io import BytesIO
 from uuid import uuid4
@@ -9,7 +10,6 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 from fastapi.testclient import TestClient
 
-from app.config import Settings
 from app.database.base import Base
 from app.database.config import load_database_url
 from app.database.repository import InvestigationRepository
@@ -158,7 +158,11 @@ def test_failed_investigation_is_retained_without_a_report(repository):
     assert failed[0].id == investigation_id
 
 
-def test_history_endpoints_serialize_saved_postgresql_records_from_sqlite(tmp_path):
+def test_history_endpoints_serialize_saved_postgresql_records_from_sqlite(
+    tmp_path,
+    auth_settings,
+    auth_headers,
+):
     database = Database(
         make_url(f"sqlite+pysqlite:///{tmp_path / 'api-history.db'}")
     )
@@ -201,8 +205,14 @@ def test_history_endpoints_serialize_saved_postgresql_records_from_sqlite(tmp_pa
         duration_seconds=10,
     )
 
-    settings = Settings(cors_origins=("http://localhost:5173",))
-    with TestClient(create_app(settings=settings, database=database)) as client:
+    settings = replace(
+        auth_settings,
+        cors_origins=("http://localhost:5173",),
+    )
+    with TestClient(
+        create_app(settings=settings, database=database),
+        headers=auth_headers,
+    ) as client:
         history = client.get(
             "/api/v1/investigations",
             params={"page": 1, "page_size": 5, "has_report": "true"},

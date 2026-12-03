@@ -3,6 +3,7 @@ import importlib
 import re
 import subprocess
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.engine import make_url
 
@@ -28,11 +29,17 @@ def _report(incident_id="INC-API"):
     )
 
 
-def _client(service=None, *, settings=None, database=None):
+def _client(
+    service=None,
+    *,
+    settings=None,
+    database=None,
+    auth_headers=None,
+):
     api = create_app(settings or Settings(), database=database)
     if service is not None:
         api.dependency_overrides[get_investigation_service] = lambda: service
-    return TestClient(api)
+    return TestClient(api, headers=auth_headers)
 
 
 def test_health_and_readiness_endpoints_are_lightweight():
@@ -77,13 +84,16 @@ def test_only_versioned_health_and_investigation_routes_are_registered():
         assert client.get("/ready").status_code == 404
 
 
-def test_swagger_and_openapi_publish_versioned_endpoints():
-    with _client() as client:
+@pytest.mark.parametrize("app_environment", ["development", "test"])
+def test_development_and_test_docs_are_available(app_environment):
+    with _client(settings=Settings(app_environment=app_environment)) as client:
         docs = client.get("/docs")
+        redoc = client.get("/redoc")
         openapi = client.get("/openapi.json")
 
     assert docs.status_code == 200
     assert "swagger-ui" in docs.text.lower()
+    assert redoc.status_code == 200
     assert openapi.status_code == 200
     paths = openapi.json()["paths"]
     assert "get" in paths["/api/v1/health"]
@@ -91,15 +101,49 @@ def test_swagger_and_openapi_publish_versioned_endpoints():
     assert "post" in paths["/api/v1/investigations"]
 
 
-def test_investigation_endpoint_returns_the_structured_report():
+def test_production_docs_and_openapi_are_disabled():
+    with _client(settings=Settings(app_environment="production")) as client:
+        assert client.get("/docs").status_code == 404
+        assert client.get("/redoc").status_code == 404
+        assert client.get("/openapi.json").status_code == 404
+
+
+@pytest.mark.parametrize("app_environment", [None, "invalid"])
+def test_missing_or_invalid_app_environment_disables_docs(
+    app_environment,
+    monkeypatch,
+):
+    if app_environment is None:
+        monkeypatch.delenv("APP_ENV", raising=False)
+    else:
+        monkeypatch.setenv("APP_ENV", app_environment)
+
+    settings = Settings.from_environment()
+    with _client(settings=settings) as client:
+        assert client.get("/docs").status_code == 404
+        assert client.get("/redoc").status_code == 404
+        assert client.get("/openapi.json").status_code == 404
+
+
+def test_investigation_endpoint_returns_the_structured_report(
+    auth_settings,
+    auth_headers,
+):
     class FakeService:
         async def investigate(self, incident):
             return _report(incident.incident_id)
 
-    with _client(FakeService()) as client:
+    with _client(
+        FakeService(),
+        settings=auth_settings,
+        auth_headers=auth_headers,
+    ) as client:
         response = client.post(
             "/api/v1/investigations",
-            headers={"X-Request-ID": "investigation-test-24"},
+            headers={
+                **auth_headers,
+                "X-Request-ID": "investigation-test-24",
+            },
             json={
                 "incident_id": "INC-API",
                 "description": "Checkout requests are delayed.",
@@ -115,10 +159,14 @@ def test_investigation_endpoint_returns_the_structured_report():
     assert "investigation_report" not in response.json()
 
 
-def test_validation_error_is_sanitized_and_has_request_id():
-    with _client() as client:
+def test_validation_error_is_sanitized_and_has_request_id(
+    auth_settings,
+    auth_headers,
+):
+    with _client(settings=auth_settings, auth_headers=auth_headers) as client:
         response = client.post(
             "/api/v1/investigations",
+            headers=auth_headers,
             json={
                 "description": " ",
                 "secret": "sensitive-value",
@@ -131,15 +179,22 @@ def test_validation_error_is_sanitized_and_has_request_id():
     assert "sensitive-value" not in response.text
 
 
-def test_invalid_request_id_is_replaced():
+def test_invalid_request_id_is_replaced(auth_settings, auth_headers):
     class FakeService:
         async def investigate(self, incident):
             return _report(incident.incident_id)
 
-    with _client(FakeService()) as client:
+    with _client(
+        FakeService(),
+        settings=auth_settings,
+        auth_headers=auth_headers,
+    ) as client:
         response = client.post(
             "/api/v1/investigations",
-            headers={"X-Request-ID": "not a valid id"},
+            headers={
+                **auth_headers,
+                "X-Request-ID": "not a valid id",
+            },
             json={"incident_id": "INC-API", "description": "A service failed."},
         )
 
@@ -148,15 +203,22 @@ def test_invalid_request_id_is_replaced():
     assert re.fullmatch(r"[a-f0-9]{32}", response.headers["X-Request-ID"])
 
 
-def test_timeout_response_is_safe_and_correlated():
+def test_timeout_response_is_safe_and_correlated(auth_settings, auth_headers):
     class TimeoutService:
         async def investigate(self, _incident):
             raise InvestigationTimeoutError()
 
-    with _client(TimeoutService()) as client:
+    with _client(
+        TimeoutService(),
+        settings=auth_settings,
+        auth_headers=auth_headers,
+    ) as client:
         response = client.post(
             "/api/v1/investigations",
-            headers={"X-Request-ID": "timeout-request"},
+            headers={
+                **auth_headers,
+                "X-Request-ID": "timeout-request",
+            },
             json={"incident_id": "INC-TIMEOUT", "description": "A service failed."},
         )
 
@@ -167,15 +229,22 @@ def test_timeout_response_is_safe_and_correlated():
     }
 
 
-def test_workflow_exception_text_is_not_returned():
+def test_workflow_exception_text_is_not_returned(auth_settings, auth_headers):
     async def workflow_runner(_incident):
         raise RuntimeError("api_key=must-not-be-returned")
 
     service = InvestigationService(workflow_runner=workflow_runner)
-    with _client(service) as client:
+    with _client(
+        service,
+        settings=auth_settings,
+        auth_headers=auth_headers,
+    ) as client:
         response = client.post(
             "/api/v1/investigations",
-            headers={"X-Request-ID": "workflow-error"},
+            headers={
+                **auth_headers,
+                "X-Request-ID": "workflow-error",
+            },
             json={"incident_id": "INC-ERROR", "description": "A service failed."},
         )
 
@@ -193,12 +262,15 @@ def test_cors_is_configured_from_settings():
             headers={
                 "Origin": "https://ui.example",
                 "Access-Control-Request-Method": "POST",
-                "Access-Control-Request-Headers": "content-type,x-request-id",
+                "Access-Control-Request-Headers": (
+                    "authorization,content-type,x-request-id"
+                ),
             },
         )
 
     assert response.status_code == 200
     assert response.headers["access-control-allow-origin"] == "https://ui.example"
+    assert "authorization" in response.headers["access-control-allow-headers"].lower()
 
 
 def test_environment_settings_include_cors_and_timeout(monkeypatch):
@@ -220,6 +292,8 @@ def test_environment_settings_include_cors_and_timeout(monkeypatch):
 def test_endpoint_calls_workflow_through_the_investigation_service(
     monkeypatch,
     tmp_path,
+    auth_settings,
+    auth_headers,
 ):
     calls = []
 
@@ -243,9 +317,14 @@ def test_endpoint_calls_workflow_through_the_investigation_service(
         make_url(f"sqlite+pysqlite:///{tmp_path / 'service-api.db'}")
     )
     Base.metadata.create_all(database.engine)
-    with _client(database=database) as client:
+    with _client(
+        settings=auth_settings,
+        database=database,
+        auth_headers=auth_headers,
+    ) as client:
         response = client.post(
             "/api/v1/investigations",
+            headers=auth_headers,
             json={
                 "incident_id": "INC-ROUTE-WORKFLOW",
                 "description": "Checkout requests are delayed.",

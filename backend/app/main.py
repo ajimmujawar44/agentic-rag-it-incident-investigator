@@ -5,7 +5,7 @@ import re
 from time import perf_counter
 from uuid import uuid4
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
@@ -15,6 +15,7 @@ from app.database import Database, load_database_url
 from app.metrics import ApplicationMetrics
 from app.mcp_client.status_service import MCPStatusService
 from app.api.routes import (
+    auth_router,
     database_router,
     health_router,
     history_router,
@@ -26,6 +27,7 @@ from app.api.routes import (
 )
 from app.config import Settings
 from app.schemas.api import APIErrorResponse
+from app.security.auth import require_authenticated_user
 from app.services.investigation_service import InvestigationServiceError
 from app.utils.logger import configure_logging, request_id_context
 
@@ -41,7 +43,12 @@ def _request_id(request: Request) -> str:
     )
 
 
-def _error_response(request: Request, detail: str, status_code: int) -> JSONResponse:
+def _error_response(
+    request: Request,
+    detail: str,
+    status_code: int,
+    headers: dict[str, str] | None = None,
+) -> JSONResponse:
     payload = APIErrorResponse(
         detail=detail,
         request_id=_request_id(request),
@@ -49,7 +56,10 @@ def _error_response(request: Request, detail: str, status_code: int) -> JSONResp
     return JSONResponse(
         status_code=status_code,
         content=payload.model_dump(),
-        headers={"X-Request-ID": payload.request_id},
+        headers={
+            **(headers or {}),
+            "X-Request-ID": payload.request_id,
+        },
     )
 
 
@@ -71,9 +81,16 @@ def create_app(
         configured_database = database
     else:
         configured_database = None
+    docs_enabled = application_settings.app_environment in {
+        "development",
+        "test",
+    }
     api = FastAPI(
         title=application_settings.application_name,
         version=application_settings.application_version,
+        docs_url="/docs" if docs_enabled else None,
+        redoc_url="/redoc" if docs_enabled else None,
+        openapi_url="/openapi.json" if docs_enabled else None,
     )
     api.state.settings = application_settings
     api.state.database = configured_database
@@ -86,7 +103,7 @@ def create_app(
             allow_origins=list(application_settings.cors_origins),
             allow_credentials=False,
             allow_methods=["GET", "POST", "OPTIONS"],
-            allow_headers=["Content-Type", "X-Request-ID"],
+            allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
             expose_headers=[
                 "X-Request-ID",
                 "X-Investigation-ID",
@@ -154,7 +171,11 @@ def create_app(
         )
         return response
 
-    @api.get("/metrics", include_in_schema=False)
+    @api.get(
+        "/metrics",
+        include_in_schema=False,
+        dependencies=[Depends(require_authenticated_user)],
+    )
     def prometheus_metrics(request: Request) -> Response:
         metrics = request.app.state.metrics
         return Response(
@@ -201,7 +222,17 @@ def create_app(
             error.status_code,
             "The request could not be completed.",
         )
-        return _error_response(request, detail, error.status_code)
+        headers = (
+            {"WWW-Authenticate": "Bearer"}
+            if error.status_code == 401
+            else None
+        )
+        return _error_response(
+            request,
+            detail,
+            error.status_code,
+            headers=headers,
+        )
 
     @api.exception_handler(Exception)
     async def unexpected_error_handler(
@@ -223,13 +254,43 @@ def create_app(
         )
 
     api.include_router(health_router, prefix="/api/v1")
-    api.include_router(database_router, prefix="/api/v1")
-    api.include_router(investigation_router, prefix="/api/v1")
-    api.include_router(investigation_history_router, prefix="/api/v1")
-    api.include_router(history_router, prefix="/api/v1")
-    api.include_router(metrics_router, prefix="/api/v1")
-    api.include_router(log_router, prefix="/api/v1")
-    api.include_router(mcp_router, prefix="/api/v1")
+    api.include_router(auth_router, prefix="/api/v1")
+    protected_dependencies = [Depends(require_authenticated_user)]
+    api.include_router(
+        database_router,
+        prefix="/api/v1",
+        dependencies=protected_dependencies,
+    )
+    api.include_router(
+        investigation_router,
+        prefix="/api/v1",
+        dependencies=protected_dependencies,
+    )
+    api.include_router(
+        investigation_history_router,
+        prefix="/api/v1",
+        dependencies=protected_dependencies,
+    )
+    api.include_router(
+        history_router,
+        prefix="/api/v1",
+        dependencies=protected_dependencies,
+    )
+    api.include_router(
+        metrics_router,
+        prefix="/api/v1",
+        dependencies=protected_dependencies,
+    )
+    api.include_router(
+        log_router,
+        prefix="/api/v1",
+        dependencies=protected_dependencies,
+    )
+    api.include_router(
+        mcp_router,
+        prefix="/api/v1",
+        dependencies=protected_dependencies,
+    )
     if configured_database is not None:
         api.router.add_event_handler("shutdown", configured_database.dispose)
     return api

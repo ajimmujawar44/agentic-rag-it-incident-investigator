@@ -4,8 +4,14 @@ from app.api.routes import history_routes
 from app.main import create_app
 
 
-def test_incident_and_postmortem_endpoints_return_actual_source_records():
-    with TestClient(create_app()) as client:
+def test_incident_and_postmortem_endpoints_return_actual_source_records(
+    auth_settings,
+    auth_headers,
+):
+    with TestClient(
+        create_app(settings=auth_settings, database=None),
+        headers=auth_headers,
+    ) as client:
         incidents = client.get("/api/v1/incidents", params={"limit": 2})
         reports = client.get("/api/v1/reports", params={"limit": 2})
 
@@ -23,8 +29,14 @@ def test_incident_and_postmortem_endpoints_return_actual_source_records():
     assert "root_cause_analysis" not in report_records[0]
 
 
-def test_historical_postmortem_detail_is_found_by_source_incident_id():
-    with TestClient(create_app()) as client:
+def test_historical_postmortem_detail_is_found_by_source_incident_id(
+    auth_settings,
+    auth_headers,
+):
+    with TestClient(
+        create_app(settings=auth_settings, database=None),
+        headers=auth_headers,
+    ) as client:
         list_response = client.get("/api/v1/reports", params={"limit": 1})
         incident_id = list_response.json()[0]["incident_id"]
         response = client.get(f"/api/v1/reports/{incident_id}")
@@ -38,8 +50,14 @@ def test_historical_postmortem_detail_is_found_by_source_incident_id():
     assert missing.status_code == 404
 
 
-def test_rag_status_reports_real_collection_count_and_source_documents():
-    with TestClient(create_app()) as client:
+def test_rag_status_reports_real_collection_count_and_source_documents(
+    auth_settings,
+    auth_headers,
+):
+    with TestClient(
+        create_app(settings=auth_settings, database=None),
+        headers=auth_headers,
+    ) as client:
         response = client.get("/api/v1/rag/status")
 
     assert response.status_code == 200
@@ -52,7 +70,11 @@ def test_rag_status_reports_real_collection_count_and_source_documents():
     assert status["documents"][0]["incident_id"].startswith("INC-")
 
 
-def test_historical_search_returns_actual_hybrid_retrieval_shape(monkeypatch):
+def test_historical_search_returns_actual_hybrid_retrieval_shape(
+    monkeypatch,
+    auth_settings,
+    auth_headers,
+):
     observed = {}
 
     def retrieve_documents(query, top_k):
@@ -78,7 +100,10 @@ def test_historical_search_returns_actual_hybrid_retrieval_shape(monkeypatch):
         ]
 
     monkeypatch.setattr(history_routes, "retrieve_documents", retrieve_documents)
-    with TestClient(create_app()) as client:
+    with TestClient(
+        create_app(settings=auth_settings, database=None),
+        headers=auth_headers,
+    ) as client:
         response = client.post(
             "/api/v1/rag/search",
             json={"query": "database connection issue", "top_k": 3},

@@ -4,8 +4,11 @@ from app.api.routes import log_routes
 from app.main import create_app
 
 
-def test_log_endpoint_returns_real_processed_records():
-    with TestClient(create_app()) as client:
+def test_log_endpoint_returns_real_processed_records(auth_settings, auth_headers):
+    with TestClient(
+        create_app(settings=auth_settings, database=None),
+        headers=auth_headers,
+    ) as client:
         response = client.get(
             "/api/v1/logs",
             params={"service": "payment-api", "level": "INFO", "limit": 2},
@@ -23,7 +26,11 @@ def test_log_endpoint_returns_real_processed_records():
     assert records[0]["message"]
 
 
-def test_log_endpoint_applies_service_level_search_and_time_filters(monkeypatch):
+def test_log_endpoint_applies_service_level_search_and_time_filters(
+    monkeypatch,
+    auth_settings,
+    auth_headers,
+):
     source_records = (
         {
             "timestamp": "2026-10-01T10:00:00+00:00",
@@ -48,7 +55,10 @@ def test_log_endpoint_applies_service_level_search_and_time_filters(monkeypatch)
     )
     monkeypatch.setattr(log_routes, "_load_processed_logs", lambda: source_records)
 
-    with TestClient(create_app()) as client:
+    with TestClient(
+        create_app(settings=auth_settings, database=None),
+        headers=auth_headers,
+    ) as client:
         response = client.get(
             "/api/v1/logs",
             params={
@@ -74,6 +84,8 @@ def test_log_endpoint_applies_service_level_search_and_time_filters(monkeypatch)
 
 def test_log_endpoint_supports_apache_records_and_rejects_inverted_time_window(
     monkeypatch,
+    auth_settings,
+    auth_headers,
 ):
     source_records = (
         {
@@ -85,7 +97,10 @@ def test_log_endpoint_supports_apache_records_and_rejects_inverted_time_window(
     )
     monkeypatch.setattr(log_routes, "_load_processed_logs", lambda: source_records)
 
-    with TestClient(create_app()) as client:
+    with TestClient(
+        create_app(settings=auth_settings, database=None),
+        headers=auth_headers,
+    ) as client:
         apache = client.get(
             "/api/v1/logs",
             params={"service": "Apache", "level": "ERROR"},

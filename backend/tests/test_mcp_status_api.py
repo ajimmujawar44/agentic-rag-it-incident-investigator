@@ -47,14 +47,17 @@ class FakeStatusService:
         ]
 
 
-def _client():
-    app = create_app(database=None)
+def _client(auth_settings, auth_headers):
+    app = create_app(settings=auth_settings, database=None)
     app.state.mcp_status_service = FakeStatusService()
-    return TestClient(app)
+    return TestClient(app, headers=auth_headers)
 
 
-def test_configured_servers_return_without_waiting_for_discovery():
-    with _client() as client:
+def test_configured_servers_return_without_waiting_for_discovery(
+    auth_settings,
+    auth_headers,
+):
+    with _client(auth_settings, auth_headers) as client:
         response = client.get("/api/v1/mcp/servers")
 
     assert response.status_code == 200
@@ -66,11 +69,17 @@ def test_configured_servers_return_without_waiting_for_discovery():
     }
 
 
-def test_individual_status_returns_actual_schema_and_cache_metadata():
-    with _client() as client:
+def test_individual_status_returns_actual_schema_and_cache_metadata(
+    auth_settings,
+    auth_headers,
+):
+    with _client(auth_settings, auth_headers) as client:
         response = client.get(
             "/api/v1/mcp/status/log",
-            headers={"X-Request-ID": "mcp-status-log"},
+            headers={
+                **auth_headers,
+                "X-Request-ID": "mcp-status-log",
+            },
         )
 
     assert response.status_code == 200
@@ -90,16 +99,22 @@ def test_individual_status_returns_actual_schema_and_cache_metadata():
     }
 
 
-def test_individual_status_rejects_unconfigured_server():
-    with _client() as client:
+def test_individual_status_rejects_unconfigured_server(
+    auth_settings,
+    auth_headers,
+):
+    with _client(auth_settings, auth_headers) as client:
         response = client.get("/api/v1/mcp/status/unknown")
 
     assert response.status_code == 404
     assert response.json()["detail"] == "The requested resource was not found."
 
 
-def test_combined_status_keeps_failed_server_details():
-    with _client() as client:
+def test_combined_status_keeps_failed_server_details(
+    auth_settings,
+    auth_headers,
+):
+    with _client(auth_settings, auth_headers) as client:
         response = client.get("/api/v1/mcp/status")
 
     assert response.status_code == 200

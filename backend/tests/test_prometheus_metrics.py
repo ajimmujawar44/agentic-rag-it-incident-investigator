@@ -6,13 +6,18 @@ from app.schemas.investigation_report import InvestigationReport
 from app.services.investigation_service import InvestigationTimeoutError
 
 
-def test_metrics_endpoint_exposes_http_metrics_without_raw_request_data():
-    app = create_app(database=None)
+def test_metrics_endpoint_exposes_http_metrics_without_raw_request_data(
+    auth_settings,
+    auth_headers,
+):
+    app = create_app(settings=auth_settings, database=None)
     with TestClient(app) as client:
         health = client.get("/api/v1/health?token=private-value")
-        response = client.get("/metrics")
+        unauthorized = client.get("/metrics")
+        response = client.get("/metrics", headers=auth_headers)
 
     assert health.status_code == 200
+    assert unauthorized.status_code == 401
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/plain")
     assert "# TYPE http_requests_total counter" in response.text
@@ -28,7 +33,10 @@ def test_metrics_endpoint_exposes_http_metrics_without_raw_request_data():
     assert "private-value" not in response.text
 
 
-def test_investigation_metrics_record_success_and_failure_without_incident_labels():
+def test_investigation_metrics_record_success_and_failure_without_incident_labels(
+    auth_settings,
+    auth_headers,
+):
     class FakeService:
         def __init__(self):
             self.calls = 0
@@ -45,12 +53,13 @@ def test_investigation_metrics_record_success_and_failure_without_incident_label
                 investigation_status="insufficient_evidence",
             )
 
-    app = create_app(database=None)
+    app = create_app(settings=auth_settings, database=None)
     service = FakeService()
     app.dependency_overrides[get_investigation_service] = lambda: service
     with TestClient(app) as client:
         success = client.post(
             "/api/v1/investigations",
+            headers=auth_headers,
             json={
                 "incident_id": "INC-SENSITIVE-TEST",
                 "description": "Sensitive incident description.",
@@ -58,12 +67,13 @@ def test_investigation_metrics_record_success_and_failure_without_incident_label
         )
         failure = client.post(
             "/api/v1/investigations",
+            headers=auth_headers,
             json={
                 "incident_id": "INC-SENSITIVE-TEST",
                 "description": "Sensitive incident description.",
             },
         )
-        metrics = client.get("/metrics")
+        metrics = client.get("/metrics", headers=auth_headers)
 
     assert success.status_code == 200
     assert failure.status_code == 504
