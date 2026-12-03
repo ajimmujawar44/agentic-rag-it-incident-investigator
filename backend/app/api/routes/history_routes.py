@@ -6,11 +6,12 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from chromadb import PersistentClient
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.rag.embedding import EMBEDDING_MODEL
 from app.rag.retriever import retrieve_documents
 from app.rag.vector_store import COLLECTION_NAME, DATABASE_DIRECTORY
+from app.security.rate_limit import authenticated_rate_limit
 from app.schemas.history import (
     HistoricalIncidentSummary,
     HistoricalPostmortem,
@@ -215,7 +216,20 @@ def historical_rag_status() -> RAGStatusResponse:
     )
 
 
-@router.post("/rag/search", response_model=HistoricalSearchResponse)
+@router.post(
+    "/rag/search",
+    response_model=HistoricalSearchResponse,
+    dependencies=[
+        Depends(
+            authenticated_rate_limit(
+                "rag-search",
+                limit=10,
+                window_seconds=60,
+                detail="Historical search limit exceeded.",
+            )
+        )
+    ],
+)
 def search_historical_knowledge(
     request: HistoricalSearchRequest,
 ) -> HistoricalSearchResponse:

@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException, Request
 from app.config import Settings
 from app.schemas.auth import TokenRequest, TokenResponse
 from app.security.auth import issue_access_token, verify_demo_access_code
+from app.security.rate_limit import get_request_client_ip
 
 router = APIRouter(tags=["authentication"])
 
@@ -20,6 +21,13 @@ async def create_token(
             status_code=503,
             detail="Authentication is not configured.",
         )
+    request.app.state.rate_limiter.enforce(
+        "auth-token",
+        get_request_client_ip(request),
+        limit=5,
+        window_seconds=60,
+        detail="Token request limit exceeded.",
+    )
     if not verify_demo_access_code(
         token_request.access_code.get_secret_value(),
         settings,

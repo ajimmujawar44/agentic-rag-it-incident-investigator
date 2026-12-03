@@ -28,6 +28,7 @@ from app.api.routes import (
 from app.config import Settings
 from app.schemas.api import APIErrorResponse
 from app.security.auth import require_authenticated_user
+from app.security.rate_limit import InMemoryRateLimiter
 from app.services.investigation_service import InvestigationServiceError
 from app.utils.logger import configure_logging, request_id_context
 
@@ -95,6 +96,7 @@ def create_app(
     api.state.settings = application_settings
     api.state.database = configured_database
     api.state.metrics = ApplicationMetrics()
+    api.state.rate_limiter = InMemoryRateLimiter()
     api.state.mcp_status_service = MCPStatusService()
 
     if application_settings.cors_origins:
@@ -218,15 +220,24 @@ def create_app(
             404: "The requested resource was not found.",
             405: "The requested method is not allowed.",
         }
-        detail = details.get(
-            error.status_code,
-            "The request could not be completed.",
-        )
-        headers = (
-            {"WWW-Authenticate": "Bearer"}
-            if error.status_code == 401
-            else None
-        )
+        if error.status_code == 429:
+            detail = (
+                error.detail
+                if isinstance(error.detail, str)
+                else "Rate limit exceeded. Try again later."
+            )
+            retry_after = (error.headers or {}).get("Retry-After")
+            headers = {"Retry-After": retry_after} if retry_after else None
+        else:
+            detail = details.get(
+                error.status_code,
+                "The request could not be completed.",
+            )
+            headers = (
+                {"WWW-Authenticate": "Bearer"}
+                if error.status_code == 401
+                else None
+            )
         return _error_response(
             request,
             detail,
